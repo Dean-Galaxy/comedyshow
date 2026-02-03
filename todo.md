@@ -258,3 +258,4 @@ The plan follows a **"Backend First, Frontend Second"** approach. We will build 
 * **Subtasks:**
 * [x] Create a `README.md` listing the install steps.
 * [x] Create a `run.bat` (Windows) or `run.sh` (Mac) that activates the venv and runs `streamlit run app.py` with one double-click.
+

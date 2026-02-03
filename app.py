@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import streamlit as st
 
 from ai_engine import generate_jokes_from_cache, generate_video_scripts, translate_news_to_cache
@@ -9,13 +10,12 @@ from safety_check import check_tragedy_keywords
 
 
 CATEGORY_LABELS = {
-    "AI": "人工智能",
-    "Automotive": "汽车",
-    "Entertainment": "娱乐",
-    "Society": "社会",
-    "Technology": "科技",
-    "World News": "国际",
-    "Science": "科学",
+    "知乎热榜": "知乎热榜",
+    "澎湃热榜": "澎湃热榜",
+    "今日头条头条热榜": "今日头条",
+    "36氪24小时热榜": "36氪",
+    "虎嗅网热文": "虎嗅",
+    "微博热搜榜": "微博热搜",
 }
 
 
@@ -99,6 +99,9 @@ def _render_selection_grid() -> list[dict]:
                 st.subheader(item.get("news_title_cn") or item.get("news_title", ""))
                 if item.get("link"):
                     st.write(item.get("link"))
+                source_mode = item.get("source_mode")
+                if source_mode:
+                    st.caption(f"来源模式：{source_mode}")
                 resolved_url = item.get("resolved_url")
                 if resolved_url:
                     st.caption(f"解析后的真实地址：{resolved_url}")
@@ -120,7 +123,6 @@ def _render_selection_grid() -> list[dict]:
                 if article_text:
                     st.write(article_text[:500] + ("..." if len(article_text) > 500 else ""))
                 st.code(item.get("greentext_joke", ""), language="text")
-                st.write(item.get("god_reply", ""))
                 checked = st.checkbox(
                     "选择此条",
                     value=item_id in st.session_state.selected_ids,
@@ -143,8 +145,31 @@ def _render_selection_grid() -> list[dict]:
 
 def _render_video_section(news_data: list[dict]) -> None:
     st.header("视频脚本生成")
-    if not news_data:
-        st.info("请先抓取新闻。")
+    use_custom = st.checkbox("使用自定义新闻", value=False)
+    custom_title = st.text_input(
+        "自定义标题",
+        value="",
+        disabled=not use_custom,
+        placeholder="输入新闻标题",
+    )
+    custom_body = st.text_area(
+        "自定义正文",
+        value="",
+        disabled=not use_custom,
+        height=160,
+        placeholder="输入新闻正文或摘要",
+    )
+    custom_item = None
+    if use_custom and (custom_title.strip() or custom_body.strip()):
+        custom_item = {
+            "news_title_cn": custom_title.strip(),
+            "news_summary_cn": custom_body.strip(),
+            "title": custom_title.strip(),
+            "summary": custom_body.strip(),
+        }
+
+    if not news_data and not use_custom:
+        st.info("请先抓取新闻，或使用自定义新闻。")
         return
 
     def _default_index() -> int:
@@ -156,27 +181,37 @@ def _render_video_section(news_data: list[dict]) -> None:
         ]
         return lengths.index(max(lengths))
 
-    options = [
-        item.get("news_title_cn") or item.get("news_title", "") for item in news_data
-    ]
-    selected_title = st.selectbox(
-        "选择视频主题",
-        options=options,
-        index=_default_index(),
-    )
-    selected_item = next(
-        (
-            item
-            for item in news_data
-            if (item.get("news_title_cn") or item.get("news_title")) == selected_title
-        ),
-        news_data[0],
-    )
+    selected_item = None
+    if not use_custom:
+        options = [
+            item.get("news_title_cn") or item.get("news_title", "") for item in news_data
+        ]
+        if options:
+            selected_title = st.selectbox(
+                "选择视频主题",
+                options=options,
+                index=_default_index(),
+            )
+            selected_item = next(
+                (
+                    item
+                    for item in news_data
+                    if (item.get("news_title_cn") or item.get("news_title"))
+                    == selected_title
+                ),
+                news_data[0],
+            )
+    else:
+        selected_item = custom_item
 
     if st.button("生成脚本"):
         try:
-            st.session_state.video_scripts = generate_video_scripts(selected_item)
-            st.session_state.last_error = ""
+            if not selected_item:
+                st.session_state.last_error = "自定义新闻为空，请填写标题或正文。"
+                st.session_state.video_scripts = []
+            else:
+                st.session_state.video_scripts = generate_video_scripts(selected_item)
+                st.session_state.last_error = ""
         except Exception as exc:
             st.session_state.last_error = str(exc)
             st.session_state.video_scripts = []
@@ -199,6 +234,40 @@ def _render_export(selected_items: list[dict]) -> None:
         return
     html = render_wechat_html(selected_items)
     st.code(html, language="html")
+
+
+def _render_script_export() -> None:
+    st.header("剧本 JSON 导出")
+    scripts = st.session_state.video_scripts
+    if not scripts:
+        st.info("请先生成视频脚本。")
+        return
+    script_json = scripts[0].get("script_json", "")
+    if not script_json:
+        script_lines = scripts[0].get("script_lines") or []
+        reconstructed = []
+        for idx, line in enumerate(script_lines, start=1):
+            visual = line.get("visual_prompt", "")
+            angle = ""
+            emotion = ""
+            if "|" in visual:
+                parts = [p.strip() for p in visual.split("|", 1)]
+                angle = parts[0] if parts else ""
+                emotion = parts[1] if len(parts) > 1 else ""
+            reconstructed.append(
+                {
+                    "id": idx,
+                    "angle": angle or "中景",
+                    "emotion": emotion or "平静",
+                    "text": line.get("audio_line", ""),
+                }
+            )
+        if reconstructed:
+            script_json = json.dumps(reconstructed, ensure_ascii=False, indent=2)
+    if not script_json:
+        st.info("暂无可导出的 JSON。")
+        return
+    st.code(script_json, language="json")
 
 
 def main() -> None:
@@ -236,6 +305,7 @@ def main() -> None:
     _render_red_alert()
     selected_items = _render_selection_grid()
     _render_video_section(st.session_state.news_data)
+    _render_script_export()
     _render_export(selected_items)
 
 

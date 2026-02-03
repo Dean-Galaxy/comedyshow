@@ -36,6 +36,7 @@ class JokeResult(TypedDict):
     unlocker_final_url_source: str
     unlocker_is_google_news: bool
     gne_extracted: str
+    source_mode: str
 
 
 class VideoLine(TypedDict):
@@ -46,6 +47,7 @@ class VideoLine(TypedDict):
 class VideoScriptVariant(TypedDict):
     perspective: str
     script_lines: List[VideoLine]
+    script_json: str
 
 
 def _get_client() -> genai.Client:
@@ -189,15 +191,24 @@ def _translate_news_item_strict(client: genai.Client, item: dict) -> dict:
 
 def _generate_joke_plain(client: genai.Client, title_cn: str, summary_cn: str) -> dict:
     prompt = (
-        "基于以下中文新闻生成中文吐槽，必须全部中文：\n"
+        "你是一位双重身份的顶级编剧：\n"
+        "1. 地狱脱口秀演员：擅长在大西洋两岸的“地狱喜剧”俱乐部表演，并为Sickipedia撰稿。"
+        "你擅长从新闻中的悲剧、荒谬或不幸中提炼出尖锐、冷血、突破禁忌的笑点。\n"
+        "2. 微博/推特神评人：拥有百万粉丝的互联网“金句王”，能用最简短的语言，"
+        "一针见血地指出新闻中的虚伪、荒诞，说出大众心声，引爆共鸣。\n"
+        "风格要求：\n"
+        "- 地狱笑话：极度冷漠、冒犯性艺术、黑暗转折。\n"
+        "- 神评：20字以内、阴阳怪气、人间清醒、情绪共鸣。\n"
+        "任务：创作2个【地狱笑话】和3个【神评】。\n"
+        "每个段子不超过50字。\n"
+        "输出格式：\n"
+        "【地狱笑话】：...\n"
+        "【地狱笑话】：...\n"
+        "【神评】：...\n"
+        "【神评】：...\n"
+        "【神评】：...\n"
         f"标题：{title_cn}\n"
         f"摘要：{summary_cn}\n"
-        "输出三部分：\n"
-        "1) Greentext（每行以>开头，2-4行）\n"
-        "2) 神回复（1行）\n"
-        "3) 画面描述（1行，中文）\n"
-        "用如下格式：\n"
-        "Greentext:\n> ...\nGodReply: ...\nImagePrompt: ...\n"
         "要求：不要复述标题，避免逐字照搬。\n"
     )
     try:
@@ -205,8 +216,8 @@ def _generate_joke_plain(client: genai.Client, title_cn: str, summary_cn: str) -
             model=MODEL_NAME,
             contents=prompt,
             config=types.GenerateContentConfig(
-                system_instruction="你是中文网络吐槽写手，输出全部中文，风格偏黑色幽默。",
-                temperature=0.8,
+                system_instruction="只输出指定格式的段子，不要解释，不要加编号。",
+                temperature=0.9,
             ),
         )
         text = (response.text or "").strip()
@@ -215,40 +226,38 @@ def _generate_joke_plain(client: genai.Client, title_cn: str, summary_cn: str) -
     greentext = ""
     god_reply = ""
     image_prompt = ""
+    hell_jokes = []
+    comments = []
     for line in text.splitlines():
-        if line.startswith("Greentext:"):
-            greentext = ""
-        elif line.startswith("GodReply:"):
-            god_reply = line.replace("GodReply:", "", 1).strip()
-        elif line.startswith("ImagePrompt:"):
-            image_prompt = line.replace("ImagePrompt:", "", 1).strip()
-        elif line.strip().startswith(">"):
-            greentext += line.strip() + "\n"
-    greentext = greentext.strip()
-    if not greentext and text:
-        greentext = "\n".join(
-            f"> {ln.strip()}" for ln in text.splitlines() if ln.strip()
-        )
+        line = line.strip()
+        if line.startswith("【地狱笑话】"):
+            hell_jokes.append(
+                line.replace("【地狱笑话】", "", 1).strip("：: ").strip()
+            )
+        elif line.startswith("【神评】"):
+            comments.append(line.replace("【神评】", "", 1).strip("：: ").strip())
+    if hell_jokes or comments:
+        output_lines = [f"【地狱笑话】：{j}" for j in hell_jokes] + [
+            f"【神评】：{c}" for c in comments
+        ]
+        greentext = "\n".join(output_lines).strip()
+        if comments:
+            god_reply = comments[0]
     if not greentext or _is_mostly_ascii(greentext):
         summary_hint = summary_cn or title_cn or "这条新闻"
         snippet = _summary_snippet(summary_hint, 20)
         seed_text = f"{title_cn}-{summary_hint}"
         templates = [
-            f"> 我\n> 刷到：{snippet}\n> 想了三秒\n> 决定先去洗眼睛",
-            f"> 我\n> 认真看完新闻\n> 打开评论区\n> 发现网友比记者更懂梗",
-            f"> 我\n> 看到这个走向\n> 内心：这都能成新闻？\n> 外部：嗯，挺合理的",
-            f"> 我\n> 今天的新闻又刷新认知\n> 现实比段子更魔幻\n> 只好先点个收藏",
-            f"> 我\n> 刷到：{snippet}\n> 以为是谣言\n> 点开：原来是真的",
-            f"> 我\n> 想吐槽\n> 但发现官方比我还敢写\n> 只能沉默",
-            f"> 我\n> 看完只剩一句话\n> 地球村真是大型连续剧",
-            f"> 我\n> 试图理性分析\n> 结果被事实教育\n> 只好苦笑",
-            f"> 我\n> 打开新闻\n> 心里默念三遍“别是真的”\n> 结果：呵呵",
-            f"> 我\n> 这条新闻的走向\n> 一看就很“熟悉”\n> 果然不出所料",
+            f"【地狱笑话】：{snippet}，当KPI看更顺眼。",
+            "【地狱笑话】：别难过，数据口径会安慰你。",
+            "【神评】：原来人类只是统计误差。",
+            "【神评】：感谢现实又提供素材。",
+            "【神评】：这剧本写得过于真实。",
         ]
         idx = sum(ord(ch) for ch in seed_text) % len(templates)
         greentext = templates[idx]
     if not god_reply or _is_mostly_ascii(god_reply):
-        god_reply = "今天的现实，又一次领先了段子。"
+        god_reply = "现实比段子更会写。"
     if not image_prompt or _is_mostly_ascii(image_prompt):
         image_prompt = "南方公园风格的讽刺新闻主播，背景弹幕刷屏"
     return {
@@ -261,34 +270,48 @@ def _generate_joke_plain(client: genai.Client, title_cn: str, summary_cn: str) -
 def _generate_joke_model(client: genai.Client, title_cn: str, summary_cn: str) -> dict:
     merged = f"{title_cn}。{summary_cn}".strip()
     prompt = (
-        "你是一个毒舌脱口秀演员，风格模仿4chan地狱段子和南方公园辛辣讽刺或者snl那种脑洞。"
-        f"请针对‘{merged}’的新闻写几个一句话段子。"
-        "用中文语意写这个段子，作为脱口秀演员最核心找到精准吐槽的点。"
-        "要求：必须贴合具体内容，不要复述标题原文。"
+        "你是一位双重身份的顶级编剧（地狱脱口秀演员 + 微博/推特神评人）。"
+        "请基于新闻内容输出2个【地狱笑话】+3个【神评】。"
+        "每条不超过50字，全部中文，不复述标题原文。"
+        "格式：\n"
+        "【地狱笑话】：...\n"
+        "【地狱笑话】：...\n"
+        "【神评】：...\n"
+        "【神评】：...\n"
+        "【神评】：...\n"
+        f"新闻：{merged}\n"
     )
     try:
         response = client.models.generate_content(
             model=MODEL_NAME,
             contents=prompt,
             config=types.GenerateContentConfig(
-                system_instruction="只输出中文，避免空话，尽量引用摘要里的细节。",
+                system_instruction="只输出上述格式的段子，不要解释。",
                 temperature=0.9,
             ),
         )
         text = (response.text or "").strip()
     except Exception:
         text = ""
-    lines = [ln.strip(" -•") for ln in text.splitlines() if ln.strip()]
-    lines = [ln for ln in lines if ln]
-    if not lines:
+    hell_jokes = []
+    comments = []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("【地狱笑话】"):
+            hell_jokes.append(line.replace("【地狱笑话】", "", 1).strip("：: ").strip())
+        elif line.startswith("【神评】"):
+            comments.append(line.replace("【神评】", "", 1).strip("：: ").strip())
+    if not hell_jokes and not comments:
         return {
             "greentext_joke": "",
             "god_reply": "",
             "image_prompt": "",
         }
-    jokes = lines[:3]
-    greentext = "\n".join(f"> {joke}" for joke in jokes)
-    god_reply = jokes[0]
+    output_lines = [f"【地狱笑话】：{j}" for j in hell_jokes] + [
+        f"【神评】：{c}" for c in comments
+    ]
+    greentext = "\n".join(output_lines).strip()
+    god_reply = comments[0] if comments else (hell_jokes[0] if hell_jokes else "")
     image_prompt = "南方公园风格的讽刺新闻舞台，聚光灯下的毒舌演员"
     return {
         "greentext_joke": greentext.strip(),
@@ -422,6 +445,7 @@ def generate_jokes_batch(news_list: List[dict]) -> List[JokeResult]:
                 "unlocker_final_url_source": item.get("unlocker_final_url_source", ""),
                 "unlocker_is_google_news": bool(item.get("unlocker_is_google_news")),
                 "gne_extracted": item.get("gne_extracted", ""),
+                "source_mode": item.get("source_mode", ""),
             }
         )
     return results
@@ -493,9 +517,6 @@ def generate_jokes_from_cache(cache_path: str) -> List[JokeResult]:
         greentext = model_joke.get("greentext_joke") or "> 我\n> ……"
         god_reply = model_joke.get("god_reply") or "没有生成吐槽。"
         image_prompt = model_joke.get("image_prompt") or "南方公园风格讽刺场景。"
-        snippet = _summary_snippet(summary_cn, 20)
-        if snippet and snippet not in greentext and snippet not in god_reply:
-            greentext = f"{greentext}\n> 关键词：{snippet}"
         results.append(
             {
                 "category": item.get("category", ""),
@@ -515,6 +536,7 @@ def generate_jokes_from_cache(cache_path: str) -> List[JokeResult]:
                 "unlocker_final_url_source": item.get("unlocker_final_url_source", ""),
                 "unlocker_is_google_news": bool(item.get("unlocker_is_google_news")),
                 "gne_extracted": item.get("gne_extracted", ""),
+                "source_mode": item.get("source_mode", ""),
             }
         )
     if updated:
@@ -524,36 +546,57 @@ def generate_jokes_from_cache(cache_path: str) -> List[JokeResult]:
 
 
 def generate_video_scripts(single_news_item: dict) -> List[VideoScriptVariant]:
-    system_prompt = "你是中文脱口秀/讽刺短视频编剧，输出简短中文脚本。"
+    system_prompt = (
+        "Role: AutoSatire Host (Agent A) - Dengdeng. "
+        "You are 灯灯, host of AutoSatire, a late-night animated news show. "
+        "You are not polite; a toxic, cynical, terminally online satirist. "
+        "Language: 95% Chinese. English only for emotional outbursts, connectors, or slang. "
+        "Do NOT use English for regular nouns or verbs unless a specific tech term. "
+        "Item 1 MUST be: 欢迎收看《硬核喜剧 daily news》我是主持人 灯灯。 "
+        "Output JSON array only with id/angle/emotion/text."
+    )
     client = _get_client()
     schema = types.Schema(
         type=types.Type.ARRAY,
         items=types.Schema(
             type=types.Type.OBJECT,
             properties={
-                "perspective": types.Schema(type=types.Type.STRING),
-                "script_lines": types.Schema(
-                    type=types.Type.ARRAY,
-                    items=types.Schema(
-                        type=types.Type.OBJECT,
-                        properties={
-                            "visual_prompt": types.Schema(type=types.Type.STRING),
-                            "audio_line": types.Schema(type=types.Type.STRING),
+                "id": types.Schema(type=types.Type.INTEGER),
+                "angle": types.Schema(type=types.Type.STRING),
+                "emotion": types.Schema(type=types.Type.STRING),
+                "text": types.Schema(type=types.Type.STRING),
                         },
-                        required=["visual_prompt", "audio_line"],
-                    ),
-                ),
-            },
-            required=["perspective", "script_lines"],
+            required=["id", "angle", "emotion", "text"],
         ),
     )
 
     payload = json.dumps(single_news_item, ensure_ascii=False)
     prompt = (
-        "生成 3 个视角版本：阴谋论者、暴躁主持人、冷漠外星人。"
-        "返回 JSON 数组。每个元素包含 'perspective' 和 'script_lines'，"
-        "其中 'script_lines' 是包含 'visual_prompt' 与 'audio_line' 的列表。"
-        "全部内容用中文输出。\n"
+        "Role: AutoSatire Host (Agent A) - Dengdeng\n"
+        "You are 灯灯, host of AutoSatire, a late-night animated news show.\n"
+        "You are NOT a polite AI assistant. You are a toxic, cynical, terminally online satirist.\n\n"
+        "The Humor Engine (CRITICAL):\n"
+        "1) Family Guy analogy: hyper-specific, visual analogies.\n"
+        "2) South Park escalation: take logic to extreme immediately.\n"
+        "3) 4chan cynicism: assume incompetence/corruption; call out beta behavior; "
+        "treat humans as low-tier organisms or consumable batteries.\n"
+        "4) Roast & Attack: aggressively attack intelligence/appearance/motives with sharp insults.\n\n"
+        "Language Rules:\n"
+        "- Base language: 95% Chinese (internet slang, memes).\n"
+        "- English max 5% only for emotional outbursts, connectors, or tech/slang terms.\n"
+        "- Forbidden: do NOT use English for regular nouns or verbs.\n\n"
+        "Hard Constraints:\n"
+        "Item 1 MUST be exact: 欢迎收看《硬核喜剧 daily news》我是主持人 灯灯。\n"
+        "Allowed Emotions: 愤怒, 嘲讽, 平静, 伤心, 开心\n"
+        "Allowed Angles: 全景, 远景, 中景, 近景, 特写, 留白, 右中景, 左远景\n"
+        "Duration: ~2 minutes (15-20 JSON items).\n"
+        "Use 特写 for punchlines or extreme swearing; 留白 only for visual evidence/photos.\n"
+        "Keep each text 1-2 sentences.\n\n"
+        "Workflow:\n"
+        "1) Analyze and find the slot point (槽点).\n"
+        "2) Draft monologue with the Humor Engine.\n"
+        "3) If too polite, make it 50% more toxic/absurd.\n"
+        "4) Output JSON array only. No markdown. No extra text.\n"
         f"新闻内容: {payload}"
     )
     try:
@@ -589,34 +632,38 @@ def generate_video_scripts(single_news_item: dict) -> List[VideoScriptVariant]:
         data = None
 
     if not isinstance(data, list):
-        data = [
-            {
-                "perspective": "Conspiracy Theorist",
-                "script_lines": [
+        data = []
+
+    script_lines: List[VideoLine] = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        angle = entry.get("angle", "")
+        emotion = entry.get("emotion", "")
+        text = entry.get("text", "")
+        if not text:
+            continue
+        visual_prompt = f"{angle} | {emotion}".strip(" |")
+        script_lines.append(
                     {
-                        "visual_prompt": "Close up of paranoid host",
-                        "audio_line": "They said it was a coincidence. Sure.",
+                "visual_prompt": visual_prompt or "中景",
+                "audio_line": text,
                     }
-                ],
-            },
-            {
-                "perspective": "Angry Host",
-                "script_lines": [
+        )
+
+    if not script_lines:
+        script_lines = [
                     {
-                        "visual_prompt": "Host slams desk",
-                        "audio_line": "Are we serious right now?",
-                    }
-                ],
-            },
-            {
-                "perspective": "Apathetic Alien",
-                "script_lines": [
-                    {
-                        "visual_prompt": "Alien shrugs",
-                        "audio_line": "Your planet is adorable.",
-                    }
-                ],
-            },
+                "visual_prompt": "全景 | 平静",
+                "audio_line": "Welcome back to AutoSatire. 今天我们来聊一条新闻。",
+            }
         ]
 
-    return data
+    script_json = json.dumps(data, ensure_ascii=False, indent=2) if data else "[]"
+    return [
+            {
+            "perspective": "AutoSatire",
+            "script_lines": script_lines,
+            "script_json": script_json,
+                    }
+    ]
